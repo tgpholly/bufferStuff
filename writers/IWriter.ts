@@ -33,6 +33,6 @@ export default interface IWriter {
 	writeStringAsShorts(text:string): IWriter,
 	writeJavaUTF(text:string): IWriter,
 	writeVec2(vec2: Vec2): IWriter,
-	writeVec3(vec2: Vec3): IWriter,
+	writeVec3(vec3: Vec3): IWriter,
 	writeCString(value: string): IWriter
 }

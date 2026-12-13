@@ -8,9 +8,11 @@ class BrowserBuffer {
 	public buffer:Uint8Array;
 	private dataView:DataView;
 
-	public constructor(dataOrSize: Array<number> | ArrayBufferLike | number | Uint8Array) {
+	public constructor(dataOrSize: Array<number> | ArrayBufferLike | number | Uint8Array | BrowserBuffer) {
 		if (typeof(dataOrSize) === "number") {
 			this.buffer = new Uint8Array(dataOrSize);
+		} else if (dataOrSize instanceof BrowserBuffer) {
+			this.buffer = dataOrSize.buffer.slice();
 		} else if (typeof(dataOrSize) === "object") {
 			// @ts-ignore it'll be fine, trust.
 			this.buffer = new Uint8Array(dataOrSize); // Convert whatever comes in to a Uint8Array.
@@ -18,7 +20,18 @@ class BrowserBuffer {
 			this.buffer = new Uint8Array(0); // Fallback
 		}
 
-		this.dataView = new DataView(this.buffer.buffer);
+		this.dataView = new DataView(this.buffer.buffer, this.buffer.byteOffset, this.buffer.byteLength);
+	}
+
+	private static wrap(view:Uint8Array) {
+		const wrapped = new BrowserBuffer(0);
+		wrapped.buffer = view;
+		wrapped.dataView = new DataView(view.buffer, view.byteOffset, view.byteLength);
+		return wrapped;
+	}
+
+	private static bytesOf(data:BrowserBuffer | Uint8Array) {
+		return data instanceof BrowserBuffer ? data.buffer : data;
 	}
 
 	public static allocUnsafe(size:number) { return this.alloc(size); }
@@ -27,28 +40,27 @@ class BrowserBuffer {
 		return new BrowserBuffer(size);
 	}
 
-	public static concat(buffers:Array<BrowserBuffer>, totalLength?:number) {
-		let joinedArrays:Uint8Array;
-		if (totalLength !== undefined) {
-			joinedArrays = new Uint8Array(totalLength);
-		} else {
-			let arraysLength = 0;
+	public static concat(buffers:Array<BrowserBuffer | Uint8Array>, totalLength?:number) {
+		let length = totalLength;
+		if (length === undefined) {
+			length = 0;
 			for (const buffer of buffers) {
-				arraysLength += buffer.length;
+				length += buffer.length;
 			}
-			joinedArrays = new Uint8Array(arraysLength);
 		}
 
+		const joinedArrays = new Uint8Array(length);
 		let offset = 0;
 		for (const buffer of buffers) {
-			joinedArrays.set(buffer.buffer, offset);
-			offset += buffer.length;
+			const bytes = BrowserBuffer.bytesOf(buffer).subarray(0, length - offset);
+			joinedArrays.set(bytes, offset);
+			offset += bytes.length;
 		}
 
-		return new BrowserBuffer(joinedArrays);
+		return BrowserBuffer.wrap(joinedArrays);
 	}
 
-	public static from(data: Array<number> | ArrayBufferLike | string) {
+	public static from(data: Array<number> | ArrayBufferLike | Uint8Array | BrowserBuffer | string) {
 		if (typeof(data) === "string") {
 			throw new Error("BrowserBuffer does not currently support creating buffers from strings.");
 		}
@@ -71,9 +83,25 @@ class BrowserBuffer {
 		return this.buffer.length;
 	}
 
+	public [Symbol.iterator]() {
+		return this.buffer[Symbol.iterator]();
+	}
+
+	public subarray(start?:number, end?:number) {
+		return BrowserBuffer.wrap(this.buffer.subarray(start, end));
+	}
+
+	public set(source:ArrayLike<number> | BrowserBuffer, offset:number = 0) {
+		this.buffer.set(source instanceof BrowserBuffer ? source.buffer : source, offset);
+	}
+
+	public toString() {
+		return new TextDecoder().decode(this.buffer);
+	}
+
 	private checkRanged(value:number|bigint, valueName:string, lowRange:number|bigint, highRange:number|bigint) {
 		if (value < lowRange || value > highRange) {
-			throw new Error(`The value of "${valueName}" is out of range. It must be >= ${lowRange} and <= ${highRange}. Received ${value}`);
+			throw new RangeError(`The value of "${valueName}" is out of range. It must be >= ${lowRange} and <= ${highRange}. Received ${value}`);
 		}
 	}
 
@@ -85,6 +113,16 @@ class BrowserBuffer {
 		if (offset) {
 			this.checkRanged(offset, "offset", 0, this.buffer.length - 1);
 		}
+	}
+
+	private checkArbitraryRead(offset:number, byteLength:number) {
+		this.checkRanged(byteLength, "byteLength", 1, 6);
+		this.checkRanged(offset, "offset", 0, this.buffer.length - byteLength);
+	}
+
+	private static toSigned(value:number, byteLength:number) {
+		const range = 2 ** (byteLength * 8);
+		return value >= range / 2 ? value - range : value;
 	}
 
 	// Writing methods
@@ -149,7 +187,7 @@ class BrowserBuffer {
 			value = BigInt(value);
 		}
 
-		this.checkValue(value, -(2n ** 63n), 2n ** 63n);
+		this.checkValue(value, -(2n ** 63n), 2n ** 63n - 1n);
 		this.checkOffset(offset);
 
 		this.dataView.setBigInt64(offset, value, true);
@@ -157,12 +195,12 @@ class BrowserBuffer {
 		return this;
 	}
 
-	public writeBigUint64LE(value:bigint|number, offset:number) {
+	public writeBigUInt64LE(value:bigint|number, offset:number) {
 		if (typeof(value) === "number") {
 			value = BigInt(value);
 		}
 
-		this.checkValue(value, 0n, 2n ** 64n);
+		this.checkValue(value, 0n, 2n ** 64n - 1n);
 		this.checkOffset(offset);
 
 		this.dataView.setBigUint64(offset, value, true);
@@ -228,7 +266,7 @@ class BrowserBuffer {
 			value = BigInt(value);
 		}
 
-		this.checkValue(value, -(2n ** 63n), 2n ** 63n);
+		this.checkValue(value, -(2n ** 63n), 2n ** 63n - 1n);
 		this.checkOffset(offset);
 
 		this.dataView.setBigInt64(offset, value, false);
@@ -236,12 +274,12 @@ class BrowserBuffer {
 		return this;
 	}
 
-	public writeBigUint64BE(value:bigint|number, offset:number) {
+	public writeBigUInt64BE(value:bigint|number, offset:number) {
 		if (typeof(value) === "number") {
 			value = BigInt(value);
 		}
 
-		this.checkValue(value, 0n, 2n ** 64n);
+		this.checkValue(value, 0n, 2n ** 64n - 1n);
 		this.checkOffset(offset);
 
 		this.dataView.setBigUint64(offset, value, false);
@@ -310,7 +348,7 @@ class BrowserBuffer {
 		return this.dataView.getBigInt64(offset, true);
 	}
 
-	public readBigUint64LE(offset:number) {
+	public readBigUInt64LE(offset:number) {
 		this.checkOffset(offset);
 
 		return this.dataView.getBigUint64(offset, true);
@@ -359,7 +397,7 @@ class BrowserBuffer {
 		return this.dataView.getBigInt64(offset, false);
 	}
 
-	public readBigUint64BE(offset:number) {
+	public readBigUInt64BE(offset:number) {
 		this.checkOffset(offset);
 
 		return this.dataView.getBigUint64(offset, false);
@@ -375,6 +413,53 @@ class BrowserBuffer {
 		this.checkOffset(offset);
 
 		return this.dataView.getFloat64(offset, false);
+	}
+
+	// Arbitrary length (1 to 6 bytes)
+	public readUIntLE(offset:number, byteLength:number) {
+		this.checkArbitraryRead(offset, byteLength);
+
+		let value = 0;
+		for (let i = byteLength - 1; i >= 0; i--) {
+			value = value * 256 + this.buffer[offset + i];
+		}
+
+		return value;
+	}
+
+	public readUIntBE(offset:number, byteLength:number) {
+		this.checkArbitraryRead(offset, byteLength);
+
+		let value = 0;
+		for (let i = 0; i < byteLength; i++) {
+			value = value * 256 + this.buffer[offset + i];
+		}
+
+		return value;
+	}
+
+	public readIntLE(offset:number, byteLength:number) {
+		return BrowserBuffer.toSigned(this.readUIntLE(offset, byteLength), byteLength);
+	}
+
+	public readIntBE(offset:number, byteLength:number) {
+		return BrowserBuffer.toSigned(this.readUIntBE(offset, byteLength), byteLength);
+	}
+
+	public writeBigUint64LE(value:bigint|number, offset:number) {
+		return this.writeBigUInt64LE(value, offset);
+	}
+
+	public writeBigUint64BE(value:bigint|number, offset:number) {
+		return this.writeBigUInt64BE(value, offset);
+	}
+
+	public readBigUint64LE(offset:number) {
+		return this.readBigUInt64LE(offset);
+	}
+
+	public readBigUint64BE(offset:number) {
+		return this.readBigUInt64BE(offset);
 	}
 }
 

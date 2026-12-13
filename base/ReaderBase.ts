@@ -1,6 +1,8 @@
 // Copyright (c) Holly Stubbs (tgpholly) - Licensed under MIT
 // Check LICENSE in repository root for more information.
 
+const VARINT_MAX_BYTES = 5;
+
 export default class ReaderBase {
 	public buffer:Buffer;
 	public offset:number;
@@ -18,7 +20,17 @@ export default class ReaderBase {
 		return this.buffer.length;
 	}
 
+	protected checkStringLength(length:number) {
+		if (length < 0) {
+			throw new RangeError(`String length cannot be negative. Received ${length} at offset ${this.offset}`);
+		}
+	}
+
 	public readBuffer(bytes:number) {
+		if (!Number.isInteger(bytes) || bytes < 0 || this.offset + bytes > this.buffer.length) {
+			throw new RangeError(`Cannot read ${bytes} bytes at offset ${this.offset}, the buffer is ${this.buffer.length} bytes`);
+		}
+
 		const value = this.buffer.subarray(this.offset, this.offset + bytes);
 		this.offset += bytes;
 		return value;
@@ -27,12 +39,7 @@ export default class ReaderBase {
 	// NOTE: This has to be a copy as the subarray is only cropped & offset
 	//		 Realistically this is what we want anyway.
 	public readUint8Array(bytes:number) {
-		const croppedBuffer = this.readBuffer(bytes);
-		const newArray = new Uint8Array(croppedBuffer.length);
-		for (let i = 0; i < croppedBuffer.length; i++) {
-			newArray[i] = croppedBuffer[i];
-		}
-		return newArray;
+		return new Uint8Array(this.readBuffer(bytes));
 	}
 
 	public readByte() {
@@ -52,25 +59,14 @@ export default class ReaderBase {
 	}
 
 	public readUShortString() {
-		const length = this.readUByte();
-		let text = "";
-
-		for (let i = 0; i < length; i++) {
-			text += String.fromCharCode(this.readUByte());
-		}
-
-		return text;
+		return this.readBytesAsString(this.readUByte());
 	}
 
 	public readShortString() {
 		const length = this.readByte();
-		let text = "";
+		this.checkStringLength(length);
 
-		for (let i = 0; i < length; i++) {
-			text += String.fromCharCode(this.readByte());
-		}
-
-		return text;
+		return this.readBytesAsString(length);
 	}
 
 	public readBytesAsString(bytesToRead:number) {
@@ -84,24 +80,16 @@ export default class ReaderBase {
 	}
 
 	public readVarint() {
-		let total = 0;
-		let shift = 0;
-		let byte = this.readUByte();
+		let value = 0;
 
-		if (!(byte & 0x80)) {
-			return (byte & 0x7F);
-		} else {
-			let end = false;
-			while (!end) {
-				if (shift) {
-					byte = this.readUByte();
-				}
-				total |= ((byte & 0x7F) << shift);
-				end = !(byte & 0x80);
-				shift += 7;
+		for (let i = 0; i < VARINT_MAX_BYTES; i++) {
+			const byte = this.readUByte();
+			value |= (byte & 0x7F) << (i * 7);
+			if (!(byte & 0x80)) {
+				return value;
 			}
 		}
 
-		return total;
+		throw new RangeError(`Varint is longer than ${VARINT_MAX_BYTES} bytes at offset ${this.offset}`);
 	}
 }

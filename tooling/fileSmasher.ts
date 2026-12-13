@@ -6,30 +6,31 @@
 // do it properly.
 
 import { readdirSync, lstatSync, readFileSync, writeFileSync } from "fs";
+import { join, resolve } from "path";
 
 const tsFileData:Array<string> = new Array<string>();
 let smashedFiles = 0;
 
-// Github Actions forced my hand
-const toolinglessFolderPath = __dirname.replace("/tooling", "/");
+const projectRootPath = resolve(__dirname, "..");
 
 function readDir(nam:string) {
 	const files = readdirSync(nam);
 	for (const file of files) {
-		if (nam == toolinglessFolderPath && (file.startsWith(".") || file == "tooling" || file == "lib" || file == "node_modules" || file == "combined.ts")) {
+		if (nam == projectRootPath && (file.startsWith(".") || file == "tooling" || file == "lib" || file == "node_modules" || file == "combined.ts")) {
 			continue;
 		}
 
-		if (lstatSync(`${nam}/${file}`).isDirectory()) {
-			readDir(`${nam}/${file}`);
+		const filePath = join(nam, file);
+		if (lstatSync(filePath).isDirectory()) {
+			readDir(filePath);
 		} else if (file.endsWith(".ts")) {
-			tsFileData.push(readFileSync((`${nam}/${file}`).replace("//", "/")).toString());
+			tsFileData.push(readFileSync(filePath).toString());
 			smashedFiles++;
 		}
 	}
 }
 
-readDir(toolinglessFolderPath);
+readDir(projectRootPath);
 
 const combinedFiles = tsFileData.join("\n");
 

@@ -56,47 +56,25 @@ export default class ReaderLE extends ReaderBase implements IReader {
 	}
 
 	public readUString() {
-		const length = this.readUShort();
-		let text:string = "";
-
-		for (let i = 0; i < length; i++) {
-			text += String.fromCharCode(this.readUByte());
-		}
-
-		return text;
+		return this.readBytesAsString(this.readUShort());
 	}
 
 	public readString() {
 		const length = this.readShort();
-		let text:string = "";
+		this.checkStringLength(length);
 
-		for (let i = 0; i < length; i++) {
-			text += String.fromCharCode(this.readByte());
-		}
-
-		return text;
+		return this.readBytesAsString(length);
 	}
-	
+
 	public readUString16() {
-		const length = this.readUShort();
-		let text:string = "";
-
-		for (let i = 0; i < length; i++) {
-			text += String.fromCharCode(this.readUShort());
-		}
-
-		return text;
+		return this.readShortsAsString(this.readUShort());
 	}
 
 	public readString16() {
 		const length = this.readShort();
-		let text:string = "";
+		this.checkStringLength(length);
 
-		for (let i = 0; i < length; i++) {
-			text += String.fromCharCode(this.readShort());
-		}
-
-		return text;
+		return this.readShortsAsString(length);
 	}
 
 	public readShortsAsString(shortsToRead:number) {

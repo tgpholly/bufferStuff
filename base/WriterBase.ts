@@ -3,15 +3,18 @@
 
 import getBufferClass from "./BufferShim";
 
+const INITIAL_RESIZABLE_CAPACITY = 32;
+const JAVA_UTF_MAX_BYTES = 65535;
+
 export default class WriterBase {
 	public buffer:Buffer;
 	public offset:number;
 	public readonly resizable:boolean;
 
 	public constructor(size:number = 0) {
-		this.buffer = getBufferClass().alloc(size);
-		this.offset = 0;
 		this.resizable = size === 0;
+		this.buffer = getBufferClass().alloc(this.resizable ? INITIAL_RESIZABLE_CAPACITY : size);
+		this.offset = 0;
 	}
 
 	public get writeOffset() {
@@ -19,56 +22,67 @@ export default class WriterBase {
 	}
 
 	public get length() {
-		return this.buffer.length;
+		return this.resizable ? this.offset : this.buffer.length;
 	}
 
 	public toBuffer() {
-		return this.buffer;
+		return this.resizable ? this.buffer.subarray(0, this.offset) : this.buffer;
 	}
 
 	public toString() {
-		return this.buffer.toString();
+		return this.toBuffer().toString();
+	}
+
+	protected reserve(bytes:number) {
+		const required = this.offset + bytes;
+		if (required <= this.buffer.length) {
+			return;
+		}
+
+		if (!this.resizable) {
+			throw new RangeError(`Cannot write ${bytes} bytes at offset ${this.offset}, the buffer is ${this.buffer.length} bytes`);
+		}
+
+		let capacity = this.buffer.length * 2;
+		while (capacity < required) {
+			capacity *= 2;
+		}
+
+		const grownBuffer = getBufferClass().alloc(capacity);
+		grownBuffer.set(this.buffer.subarray(0, this.offset));
+		this.buffer = grownBuffer;
 	}
 
 	public writeBuffer(buffer:Buffer) {
-		this.buffer = getBufferClass().concat([this.buffer, buffer], this.buffer.length + buffer.length);
-		this.offset += buffer.length;
+		this.writeUint8Array(buffer);
 
 		return this;
 	}
 
 	public writeUint8Array(array:Uint8Array) {
-		this.writeBuffer(getBufferClass().from(array));
+		this.reserve(array.length);
+		this.buffer.set(array, this.offset);
+		this.offset += array.length;
 
 		return this;
 	}
 
 	public writeByte(value:number) {
-		if (this.resizable) {
-			const buffer = getBufferClass().alloc(1);
-			buffer.writeInt8(value);
-			this.writeBuffer(buffer);
-		} else {
-			this.buffer.writeInt8(value, this.offset);
-			this.offset++;
-		}
+		this.reserve(1);
+		this.buffer.writeInt8(value, this.offset);
+		this.offset++;
 
 		return this;
 	}
 
 	public writeUByte(value:number) {
-		if (this.resizable) {
-			const buffer = getBufferClass().alloc(1);
-			buffer.writeUInt8(value);
-			this.writeBuffer(buffer);
-		} else {
-			this.buffer.writeUInt8(value, this.offset);
-			this.offset++;
-		}
+		this.reserve(1);
+		this.buffer.writeUInt8(value, this.offset);
+		this.offset++;
 
 		return this;
 	}
-	
+
 	public writeBool(value:boolean|number) {
 		if (typeof(value) === "number") {
 			value = Boolean(value);
@@ -79,23 +93,6 @@ export default class WriterBase {
 	}
 
 	public writeStringAsBytes(text:string) {
-		let buffer;
-		if (this.resizable) {
-			buffer = getBufferClass().alloc(text.length);
-		} else {
-			buffer = this.buffer;
-		}
-
-		for (let i = 0; i < text.length; i++) {
-			buffer.writeUInt8(text.charCodeAt(i), i);
-		}
-
-		return this;
-	}
-
-	public writeUShortString(text:string) {
-		this.writeUByte(text.length);
-
 		for (let i = 0; i < text.length; i++) {
 			this.writeUByte(text.charCodeAt(i));
 		}
@@ -103,47 +100,83 @@ export default class WriterBase {
 		return this;
 	}
 
+	public writeUShortString(text:string) {
+		this.writeUByte(text.length);
+		this.writeStringAsBytes(text);
+
+		return this;
+	}
+
 	public writeShortString(text:string) {
 		this.writeByte(text.length);
+		this.writeStringAsBytes(text);
+
+		return this;
+	}
+
+	public writeVarint(value:number) {
+		if (!Number.isInteger(value) || value < -2147483648 || value > 2147483647) {
+			throw new RangeError(`The value of "value" is out of range. It must be >= -2147483648 and <= 2147483647. Received ${value}`);
+		}
+
+		let remaining = value >>> 0;
+		while (remaining > 0x7F) {
+			this.writeUByte((remaining & 0x7F) | 0x80);
+			remaining >>>= 7;
+		}
+		this.writeUByte(remaining);
+
+		return this;
+	}
+
+	public writeCString(value:string) {
+		this.writeStringAsBytes(value);
+		this.writeUByte(0);
+
+		return this;
+	}
+
+	public writeJavaUTF(text:string) {
+		let byteLength = 0;
+		for (let i = 0; i < text.length; i++) {
+			byteLength += WriterBase.javaUTFCharLength(text.charCodeAt(i));
+		}
+
+		if (byteLength > JAVA_UTF_MAX_BYTES) {
+			throw new RangeError(`Encoded string is ${byteLength} bytes, the maximum is ${JAVA_UTF_MAX_BYTES}`);
+		}
+
+		this.writeUByte(byteLength >> 8);
+		this.writeUByte(byteLength & 0xFF);
 
 		for (let i = 0; i < text.length; i++) {
-			this.writeByte(text.charCodeAt(i));
-		}
-
-		return this;
-	}
-
-	public writeVarint(value: number) {
-		let temp: number;
-		while (value > 0) {
-			temp = value & 0x7F;
-			if (!!(value >>= 7)) {
-				temp |= 0xB4;
+			const char = text.charCodeAt(i);
+			switch (WriterBase.javaUTFCharLength(char)) {
+				case 1:
+					this.writeUByte(char);
+					break;
+				case 2:
+					this.writeUByte(0xC0 | (char >> 6));
+					this.writeUByte(0x80 | (char & 0x3F));
+					break;
+				case 3:
+					this.writeUByte(0xE0 | (char >> 12));
+					this.writeUByte(0x80 | ((char >> 6) & 0x3F));
+					this.writeUByte(0x80 | (char & 0x3F));
+					break;
 			}
-			this.writeUByte(temp);
 		}
 
 		return this;
 	}
 
-	public writeCString(value: string) {
-		let buffer: Buffer;
-		if (this.resizable) {
-			buffer = getBufferClass().alloc(value.length);
-		} else {
-			buffer = this.buffer;
+	private static javaUTFCharLength(char:number) {
+		if (char >= 0x01 && char <= 0x7F) {
+			return 1;
 		}
-
-		for (let i = 0; i < value.length; i++) {
-			buffer.writeUInt8(value.charCodeAt(i), i);
+		if (char <= 0x7FF) {
+			return 2;
 		}
-
-		if (this.resizable) {
-			this.writeBuffer(buffer);
-		}
-
-		this.writeUByte(0) // null
-
-		return this;
+		return 3;
 	}
 }
