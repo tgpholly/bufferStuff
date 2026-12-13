@@ -4,19 +4,18 @@
 	"description": "A set of utility classes for reading and writing binary data in NodeJS and the browser",
 	"main": "./lib/index.js",
 	"types": "./lib/index.d.ts",
+	"files": [
+		"lib"
+	],
 	"scripts": {
 		"clean": "tsc --build --clean",
-
 		"build": "npm-run-all build:*",
 		"build:rm": "rm -f combined.ts",
 		"build:rm2": "rm -rf ./lib/*",
 		"build:smash": "tsx ./tooling/fileSmasher.ts",
 		"build:build": "tsc --build",
 		"build:cleanup": "tsx ./tooling/cleanup.ts",
-
-		"buildweb": "npm-run-all buildweb:*",
-		"buildweb:shared": "npm-run-all build:*",
-		"buildweb:fix": "tsx ./tooling/webFix.ts"
+		"build:web": "tsx ./tooling/webBuild.ts"
 	},
 	"repository": {
 		"type": "git",
@@ -31,10 +30,10 @@
 	},
 	"homepage": "https://git.eusv.net/tgpholly/bufferStuff#readme",
 	"devDependencies": {
-		"@types/node": "^25.2.1",
+		"@types/node": "^26.6.12",
 		"npm-run-all": "^4.1.5",
-		"terser": "^5.46.0",
-		"tsx": "^4.21.0",
-		"typescript": "^5.9.3"
+		"terser": "^5.51.4",
+		"tsx": "^4.23.16",
+		"typescript": "^7.0.2"
 	}
 }

@@ -8,12 +8,13 @@
 		// Enable latest features
 		"lib": ["ESNext"],
 		"target": "ESNext",
-		"module": "commonjs",
+		"module": "nodenext",
 		"moduleDetection": "force",
 		"allowJs": true,
+		"types": ["node"],
 
-		// Bundler mode
-		"moduleResolution": "node",
+		// Module resolution
+		"moduleResolution": "nodenext",
 		"allowImportingTsExtensions": false,
 
 		// Best practices
